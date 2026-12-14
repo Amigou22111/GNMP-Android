@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Typeface
@@ -13,6 +14,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -115,6 +118,8 @@ class MainActivity : Activity() {
         fileStatus = text(selectedExe?.lastPathSegment?.let { "Выбран файл: $it" } ?: "Файл пока не выбран.", 13f, 0xFFB9BDCA.toInt(), false)
         fileStatus.setPadding(dp(4), dp(10), dp(4), dp(4))
         page.addView(fileStatus)
+        val copyExeButton = actionButton("КОПИРОВАТЬ EXE В DOWNLOADS", 0xFF29243B.toInt()) { copyExeForWinlator() }
+        page.addView(copyExeButton, spaced())
 
         page.addView(sectionTitle("3. ЗАПУСК"))
         page.addView(infoCard(
@@ -315,7 +320,52 @@ class MainActivity : Activity() {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
                 prefs.edit().putString("exe_uri", uri.toString()).apply()
             }
-            fileStatus.text = selectedExe?.lastPathSegment?.let { "Выбран файл: $it" } ?: "Файл пока не выбран."
+            fileStatus.text = selectedExe?.let { "Выбран файл: " + displayName(it) } ?: "Файл пока не выбран."
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        var name = uri.lastPathSegment ?: "GNMP_Launcher_PC.exe"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0) ?: name
+        }
+        return name.substringAfterLast("/")
+    }
+
+    private fun copyExeForWinlator() {
+        val source = selectedExe
+        if (source == null) {
+            Toast.makeText(this, "Сначала выбери EXE-файл.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Toast.makeText(this, "Копирование в общую папку поддерживается на Android 10 и новее.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val name = displayName(source).ifBlank { "GNMP_Launcher_PC.exe" }
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.microsoft.portable-executable")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GNMP")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val destination = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Android не создал файл в Загрузках")
+            try {
+                val input = contentResolver.openInputStream(source) ?: throw IllegalStateException("Не удалось прочитать EXE")
+                val output = contentResolver.openOutputStream(destination, "w") ?: throw IllegalStateException("Не удалось записать EXE")
+                input.use { src -> output.use { dst -> src.copyTo(dst) } }
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                contentResolver.update(destination, done, null, null)
+                fileStatus.text = "Готово: Загрузки/GNMP/" + name
+                Toast.makeText(this, "EXE скопирован. В Winlator открой D: → Download → GNMP.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                contentResolver.delete(destination, null, null)
+                throw e
+            }
+        } catch (e: Exception) {
+            fileStatus.text = "Не удалось скопировать EXE: " + (e.message ?: "ошибка доступа")
         }
     }
 }
