@@ -1,29 +1,70 @@
 package com.gnmp.companion
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private val pickExe = 1001
+    private val winlatorUrl = "https://github.com/brunodev85/winlator/releases/download/v11.3.0/Winlator_11.3.apk"
+    private val expectedSha256 = "5593adf02d807874fed7a734bdc90b9bbbdd85aae1f4403c38369f17799630dc"
+    private val prefs by lazy { getSharedPreferences("gnmp_setup", MODE_PRIVATE) }
     private var selectedExe: Uri? = null
-    private lateinit var fileLabel: TextView
-    private lateinit var openButton: Button
+    private var downloadedApk: Uri? = null
+    private var downloadId: Long = -1L
+    private lateinit var status: TextView
+    private lateinit var installButton: Button
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id != downloadId) return
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            val uri = manager.getUriForDownloadedFile(id)
+            if (uri == null) {
+                status.text = "Не удалось скачать эмулятор. Проверь интернет и повтори."
+                return
+            }
+            status.text = "Проверяем загруженный APK…"
+            if (!verifyApk(uri)) {
+                manager.remove(id)
+                status.text = "Проверка APK не пройдена. Файл удалён."
+                return
+            }
+            downloadedApk = uri
+            prefs.edit().putString("apk_uri", uri.toString()).apply()
+            installButton.isEnabled = true
+            status.text = "Эмулятор скачан и проверен. Нажми «УСТАНОВИТЬ ЭМУЛЯТОР»."
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        downloadedApk = prefs.getString("apk_uri", null)?.let(Uri::parse)
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(downloadReceiver, filter)
+
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 48, 28, 28)
+            setPadding(28, 40, 28, 28)
             setBackgroundColor(0xFF101116.toInt())
         }
         val title = TextView(this).apply {
@@ -33,46 +74,118 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "ANDROID COMPANION"
+            text = "ANDROID LAUNCHER"
             textSize = 12f
             letterSpacing = 0.18f
             setTextColor(0xFF9EA4B3.toInt())
             gravity = Gravity.CENTER
         }
-        val explanation = TextView(this).apply {
-            text = "Это вспомогательное приложение. Оно передаёт выбранный EXE совместимому Windows-эмулятору, например Winlator. Сам Android не умеет запускать Windows EXE."
-            textSize = 15f
-            setTextColor(0xFFE2E5EC.toInt())
-            setPadding(0, 32, 0, 24)
-        }
-        fileLabel = TextView(this).apply {
-            text = "Файл не выбран"
-            textSize = 14f
+        val device = TextView(this).apply {
+            text = "Устройство: POCO X7 Pro • Dimensity 8400-Ultra • Mali-G720"
+            textSize = 13f
             setTextColor(0xFFB8C0D0.toInt())
-            setPadding(0, 12, 0, 24)
+            setPadding(0, 24, 0, 12)
+        }
+        val explanation = TextView(this).apply {
+            text = "Сначала скачай Windows-эмулятор. После проверки APK Android попросит подтвердить его установку. Для твоего Mali-G720 нельзя выбирать Turnip-драйвер: он предназначен для Adreno."
+            textSize = 14f
+            setTextColor(0xFFE2E5EC.toInt())
+            setPadding(0, 8, 0, 18)
+        }
+        status = TextView(this).apply {
+            text = if (downloadedApk != null) "APK эмулятора уже загружен." else "Эмулятор ещё не загружен."
+            textSize = 13f
+            setTextColor(0xFFB8C0D0.toInt())
+            setPadding(0, 8, 0, 16)
+        }
+        val downloadButton = Button(this).apply {
+            text = "СКАЧАТЬ WINDOWS-ЭМУЛЯТОР"
+            setOnClickListener { downloadEmulator() }
+        }
+        installButton = Button(this).apply {
+            text = "УСТАНОВИТЬ ЭМУЛЯТОР"
+            isEnabled = downloadedApk != null
+            setOnClickListener { installEmulator() }
         }
         val chooseButton = Button(this).apply {
             text = "ВЫБРАТЬ GNMP_Launcher_PC.exe"
             setOnClickListener { chooseExe() }
         }
-        openButton = Button(this).apply {
-            text = "ПЕРЕДАТЬ В WINDOWS-ЭМУЛЯТОР"
-            isEnabled = false
-            setOnClickListener { handOffExe() }
+        val launchButton = Button(this).apply {
+            text = "ОТКРЫТЬ ИНСТРУКЦИЮ ПО ЗАПУСКУ EXE"
+            setOnClickListener {
+                Toast.makeText(this@MainActivity,
+                    "После установки открой Winlator, создай контейнер с профилем Mali/VirGL, затем открой EXE через файловый менеджер Winlator.",
+                    Toast.LENGTH_LONG).show()
+            }
         }
         val note = TextView(this).apply {
-            text = "Для запуска нужен отдельно установленный и настроенный Windows-эмулятор. Совместимость GNMP Launcher не гарантируется. Если передача не сработает, открой EXE из файлового менеджера Winlator."
+            text = "Важно: приложение скачивает официальный APK Winlator 11.3.0 и проверяет SHA-256. Установка подтверждается системой Android. Совместимость GNMP и его сетевых компонентов не гарантируется."
             textSize = 12f
             setTextColor(0xFF858D9D.toInt())
-            setPadding(0, 28, 0, 0)
+            setPadding(0, 18, 0, 0)
         }
-        listOf(title, subtitle, explanation, fileLabel, chooseButton, openButton, note).forEach {
+        listOf(title, subtitle, device, explanation, status, downloadButton, installButton, chooseButton, launchButton, note).forEach {
             page.addView(it, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
         setContentView(page)
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(downloadReceiver) } catch (_: IllegalArgumentException) { }
+        super.onDestroy()
+    }
+
+    private fun downloadEmulator() {
+        try {
+            val request = DownloadManager.Request(Uri.parse(winlatorUrl))
+                .setTitle("Winlator 11.3.0")
+                .setDescription("Загрузка Windows-эмулятора для GNMP")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "Winlator_11.3.apk")
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            downloadId = manager.enqueue(request)
+            status.text = "Загрузка началась. Дождись уведомления и не закрывай GNMP."
+        } catch (e: Exception) {
+            status.text = "Ошибка загрузки: ${e.message ?: "неизвестная ошибка"}"
+        }
+    }
+
+    private fun verifyApk(uri: Uri): Boolean {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            } ?: return false
+            digest.digest().joinToString("") { "%02x".format(it) } == expectedSha256
+        } catch (_: Exception) { false }
+    }
+
+    private fun installEmulator() {
+        val uri = downloadedApk ?: return
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            status.text = "Разреши установку приложений из GNMP, затем вернись сюда."
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        try {
+            val install = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(install)
+        } catch (e: Exception) {
+            status.text = "Не удалось открыть установщик: ${e.message ?: "ошибка"}"
+        }
     }
 
     private fun chooseExe() {
@@ -87,28 +200,8 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickExe && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            selectedExe = uri
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) { }
-            fileLabel.text = "Выбран файл: ${uri.lastPathSegment ?: "EXE"}"
-            openButton.isEnabled = true
-        }
-    }
-
-    private fun handOffExe() {
-        val uri = selectedExe ?: return
-        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/octet-stream")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try {
-            startActivity(Intent.createChooser(viewIntent, "Открыть EXE через Windows-эмулятор"))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this,
-                "Совместимый Windows-эмулятор не найден. Установи и настрой Winlator, затем открой EXE из его файлового менеджера.",
-                Toast.LENGTH_LONG).show()
+            selectedExe = data?.data
+            Toast.makeText(this, if (selectedExe != null) "EXE выбран. Открой его из файлового менеджера Winlator." else "Файл не выбран.", Toast.LENGTH_LONG).show()
         }
     }
 }
