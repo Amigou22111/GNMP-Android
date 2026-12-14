@@ -257,18 +257,20 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun verifyApk(uri: Uri): Boolean = try {
-        val digest = MessageDigest.getInstance("SHA-256")
-        contentResolver.openInputStream(uri)?.use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        } ?: return false
-        digest.digest().joinToString("") { "%02x".format(it) } == expectedSha256
-    } catch (_: Exception) { false }
+    private fun verifyApk(uri: Uri): Boolean {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            } ?: return false
+            digest.digest().joinToString("") { "%02x".format(it) } == expectedSha256
+        } catch (_: Exception) { false }
+    }
 
     private fun installEmulator() {
         val uri = downloadedApk ?: return
