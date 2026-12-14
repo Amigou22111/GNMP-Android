@@ -246,12 +246,15 @@ class MainActivity : Activity() {
                 .setDescription("Загрузка Windows-среды для GNMP")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "Winlator_11.3.apk")
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "GNMP/Winlator_11.3.apk")
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             if (downloadId > 0) manager.remove(downloadId)
             downloadId = manager.enqueue(request)
             prefs.edit().putLong("download_id", downloadId).apply()
-            status.text = "Загрузка добавлена в системный загрузчик Android."
+            downloadedApk = null
+            prefs.edit().remove("apk_uri").apply()
+            installButton.isEnabled = false
+            status.text = "Загрузка добавлена. APK появится в Загрузки/GNMP после завершения."
         } catch (e: Exception) {
             status.text = "Не удалось начать загрузку: ${e.message ?: "неизвестная ошибка"}"
         }
