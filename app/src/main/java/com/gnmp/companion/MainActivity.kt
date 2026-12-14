@@ -50,7 +50,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        downloadedApk = prefs.getString("apk_uri", null)?.let(Uri::parse)
+        downloadedApk = prefs.getString("apk_uri", null)?.let(Uri::parse)?.takeIf { verifyApk(it) }
+        if (downloadedApk == null) prefs.edit().remove("apk_uri").apply()
         selectedExe = prefs.getString("exe_uri", null)?.let(Uri::parse)
         downloadId = prefs.getLong("download_id", -1L)
 
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
         installButton.isEnabled = downloadedApk != null
         page.addView(installButton, spaced())
         status = text(
-            if (downloadedApk != null) "APK сохранён. Нажми «УСТАНОВИТЬ WINLATOR»." else "Ожидает загрузки эмулятора.",
+            if (downloadedApk != null) "APK найден и SHA-256 подтверждён. Можно устанавливать." else "APK не найден или не прошёл проверку. Скачай его заново.",
             13f, 0xFFC5C8D4.toInt(), false
         )
         status.setPadding(dp(4), dp(12), dp(4), dp(8))
@@ -111,7 +112,7 @@ class MainActivity : Activity() {
         page.addView(sectionTitle("2. ФАЙЛ GNMP"))
         page.addView(infoCard(
             "Выбери EXE-файл",
-            "Укажи GNMP_Launcher_PC.exe. Файл останется в исходном месте; затем его нужно будет открыть через файловый менеджер Winlator."
+            "Выбери GNMP_Launcher_PC.exe. Затем скопируй его в общую папку Android — Winlator увидит его на диске D: → Download → GNMP."
         ))
         val choose = actionButton("ВЫБРАТЬ EXE", 0xFF29243B.toInt()) { chooseExe() }
         page.addView(choose, matchWrap())
@@ -124,7 +125,7 @@ class MainActivity : Activity() {
         page.addView(sectionTitle("3. ЗАПУСК"))
         page.addView(infoCard(
             "Открой Winlator",
-            "После установки запусти Winlator один раз и дождись подготовки компонентов. Создай контейнер, оставив рекомендуемые настройки графики для Mali, затем найди EXE на диске D: и запусти его."
+            "После установки открой Winlator и дождись первичной настройки. Создай контейнер. EXE, скопированный кнопкой выше, ищи по пути D:\\Download\\GNMP\\GNMP_Launcher_PC.exe. Если имя файла другое — используй фактическое имя из блока «Файл GNMP»."
         ))
         openWinlatorButton = actionButton("ОТКРЫТЬ WINLATOR", 0xFF7655E8.toInt()) { openWinlator() }
         page.addView(openWinlatorButton, matchWrap())
@@ -134,7 +135,7 @@ class MainActivity : Activity() {
         )
         note.setPadding(dp(4), dp(18), dp(4), dp(10))
         page.addView(note)
-        val footer = text("GNMP ANDROID  •  AUTHOR: SWIFT  •  v0.2.0", 10f, 0xFF666B7B.toInt(), true)
+        val footer = text("GNMP ANDROID  •  AUTHOR: SWIFT  •  v0.2.1", 10f, 0xFF666B7B.toInt(), true)
         footer.gravity = Gravity.CENTER
         footer.setPadding(0, dp(22), 0, dp(4))
         page.addView(footer)
@@ -232,8 +233,8 @@ class MainActivity : Activity() {
                         downloadedApk = uri
                         prefs.edit().putString("apk_uri", uri.toString()).apply()
                         installButton.isEnabled = true
-                        status.text = "Winlator скачан и проверен. Можно устанавливать."
-                    } else status.text = "APK не прошёл проверку SHA-256."
+                        status.text = "Winlator скачан и SHA-256 совпадает. Файл: Загрузки/GNMP/Winlator_11.3.apk. Нажми «Установить Winlator»."
+                    } else status.text = "Загрузка отмечена завершённой, но APK не найден или SHA-256 не совпадает. Удали файл Загрузки/GNMP/Winlator_11.3.apk и скачай заново."
                 }
             }
         }
@@ -358,8 +359,8 @@ class MainActivity : Activity() {
                 input.use { src -> output.use { dst -> src.copyTo(dst) } }
                 val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 contentResolver.update(destination, done, null, null)
-                fileStatus.text = "Готово: Загрузки/GNMP/" + name
-                Toast.makeText(this, "EXE скопирован. В Winlator открой D: → Download → GNMP.", Toast.LENGTH_LONG).show()
+                fileStatus.text = "EXE готов: Загрузки/GNMP/" + name + "  •  В Winlator: D:\\Download\\GNMP\\" + name
+                Toast.makeText(this, "EXE скопирован: D:\\Download\\GNMP\\" + name, Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 contentResolver.delete(destination, null, null)
                 throw e
