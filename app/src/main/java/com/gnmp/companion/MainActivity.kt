@@ -176,7 +176,7 @@ class MainActivity : Activity() {
                 DownloadManager.STATUS_PENDING -> status.text = "Загрузка ожидает начала…"
                 DownloadManager.STATUS_RUNNING -> {
                     val percent = if (total > 0) current * 100 / total else 0
-                    status.text = "Скачивание Winlator: $percent% (\${current / 1048576} МБ)"
+                    status.text = "Скачивание Winlator: $percent% (${current / 1048576} МБ)"
                 }
                 DownloadManager.STATUS_PAUSED -> status.text = "Загрузка приостановлена. Код: $reason"
                 DownloadManager.STATUS_FAILED -> status.text = "Ошибка системной загрузки. Код: $reason"
