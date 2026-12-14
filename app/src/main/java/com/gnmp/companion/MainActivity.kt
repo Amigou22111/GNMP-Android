@@ -36,9 +36,24 @@ class MainActivity : Activity() {
             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
             if (id != downloadId) return
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            val query = DownloadManager.Query().setFilterById(id)
+            var state = -1
+            var reason = 0
+            manager.query(query)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val s = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    val r = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+                    if (s >= 0) state = cursor.getInt(s)
+                    if (r >= 0) reason = cursor.getInt(r)
+                }
+            }
+            if (state != DownloadManager.STATUS_SUCCESSFUL) {
+                status.text = "Ошибка загрузки Winlator. Код Android: $reason"
+                return
+            }
             val uri = manager.getUriForDownloadedFile(id)
             if (uri == null) {
-                status.text = "Не удалось скачать эмулятор. Проверь интернет и повтори."
+                status.text = "Загрузка завершилась, но APK не найден."
                 return
             }
             status.text = "Проверяем загруженный APK…"
@@ -58,8 +73,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         downloadedApk = prefs.getString("apk_uri", null)?.let(Uri::parse)
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(downloadReceiver, filter)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(downloadReceiver, filter)
+        }
+        downloadId = prefs.getLong("download_id", -1L)
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -134,6 +154,47 @@ class MainActivity : Activity() {
         setContentView(page)
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshDownloadState()
+    }
+
+    private fun refreshDownloadState() {
+        if (downloadId <= 0) return
+        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+            if (!cursor.moveToFirst()) return
+            val stateIndex = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            val reasonIndex = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+            val totalIndex = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val currentIndex = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val state = if (stateIndex >= 0) cursor.getInt(stateIndex) else -1
+            val reason = if (reasonIndex >= 0) cursor.getInt(reasonIndex) else 0
+            val total = if (totalIndex >= 0) cursor.getLong(totalIndex) else -1L
+            val current = if (currentIndex >= 0) cursor.getLong(currentIndex) else 0L
+            when (state) {
+                DownloadManager.STATUS_PENDING -> status.text = "Загрузка ожидает начала…"
+                DownloadManager.STATUS_RUNNING -> {
+                    val percent = if (total > 0) current * 100 / total else 0
+                    status.text = "Скачивание Winlator: $percent% (\${current / 1048576} МБ)"
+                }
+                DownloadManager.STATUS_PAUSED -> status.text = "Загрузка приостановлена. Код: $reason"
+                DownloadManager.STATUS_FAILED -> status.text = "Ошибка системной загрузки. Код: $reason"
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val uri = manager.getUriForDownloadedFile(downloadId)
+                    if (uri != null && verifyApk(uri)) {
+                        downloadedApk = uri
+                        prefs.edit().putString("apk_uri", uri.toString()).apply()
+                        installButton.isEnabled = true
+                        status.text = "Winlator скачан и проверен. Можно устанавливать."
+                    } else {
+                        status.text = "APK не прошёл проверку SHA-256."
+                    }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         try { unregisterReceiver(downloadReceiver) } catch (_: IllegalArgumentException) { }
         super.onDestroy()
@@ -149,7 +210,8 @@ class MainActivity : Activity() {
                 .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "Winlator_11.3.apk")
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             downloadId = manager.enqueue(request)
-            status.text = "Загрузка началась. Дождись уведомления и не закрывай GNMP."
+            prefs.edit().putLong("download_id", downloadId).apply()
+            status.text = "Загрузка добавлена в системный загрузчик. Она продолжится в фоне."
         } catch (e: Exception) {
             status.text = "Ошибка загрузки: ${e.message ?: "неизвестная ошибка"}"
         }
